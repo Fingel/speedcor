@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn test_word72_get_bit() {
-        let w = Word72::try_from(2).unwrap();
+        let w = Word72::try_from(0b010).unwrap();
         assert_eq!(w.get_bit(0), Ok(false));
         assert_eq!(w.get_bit(1), Ok(true));
         assert_eq!(w.get_bit(2), Ok(false));
@@ -187,28 +187,28 @@ mod tests {
 
     #[test]
     fn test_word72_clear_bit() {
-        let mut w = Word72::try_from(3).unwrap();
+        let mut w = Word72::try_from(0b11).unwrap();
         assert_eq!(w.get_bit(1), Ok(true));
-        assert_eq!(u128::from(w), 3);
+        assert_eq!(u128::from(w), 0b11);
 
         w.clear_bit(1).unwrap();
         assert_eq!(w.get_bit(1), Ok(false));
-        assert_eq!(u128::from(w), 1);
+        assert_eq!(u128::from(w), 0b01);
     }
 
     #[test]
     fn test_word72_toggle_bit() {
-        let mut w = Word72::try_from(3).unwrap();
+        let mut w = Word72::try_from(0b11).unwrap();
         assert_eq!(w.get_bit(1), Ok(true));
-        assert_eq!(u128::from(w), 3);
+        assert_eq!(u128::from(w), 0b11);
 
         w.toggle_bit(1).unwrap();
         assert_eq!(w.get_bit(1), Ok(false));
-        assert_eq!(u128::from(w), 1);
+        assert_eq!(u128::from(w), 0b01);
 
         w.toggle_bit(1).unwrap();
         assert_eq!(w.get_bit(1), Ok(true));
-        assert_eq!(u128::from(w), 3);
+        assert_eq!(u128::from(w), 0b11);
     }
 
     #[test]
