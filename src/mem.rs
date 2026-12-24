@@ -32,9 +32,13 @@ impl Display for Word72Error {
 
 impl Error for Word72Error {}
 
-/// Speedco uses 72-bit words (Page 7)
+type Result<T> = std::result::Result<T, Word72Error>;
+
+/// Speedco uses 72-bit words, which is 2x the IBM 701's 36 bit words
+/// A single word is the basis of both speedco's floating point numbers
+/// as well as instruction codes.
 #[repr(transparent)]
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
 struct Word72(u128);
 
 impl Word72 {
@@ -42,18 +46,35 @@ impl Word72 {
     const MIN: u128 = 0;
     const MAX: u128 = (1 << Self::BITS) - 1;
 
-    fn get_bit(self, index: u32) -> Result<bool, Word72Error> {
+    fn get_bit(self, index: u32) -> Result<bool> {
+        self.check_index(index)?;
+        Ok((self.0 >> index) & 0x1 == 1)
+    }
+
+    fn set_bit(&mut self, index: u32) -> Result<()> {
+        self.check_index(index)?;
+        self.0 |= 1 << index;
+        Ok(())
+    }
+
+    fn clear_bit(&mut self, index: u32) -> Result<()> {
+        self.check_index(index)?;
+        self.0 &= !(1 << index);
+        Ok(())
+    }
+
+    fn check_index(self, index: u32) -> Result<()> {
         if index >= Self::BITS {
             return Err(Word72Error::BitIndexOutOfBounds(index));
         }
-        Ok((self.0 >> index) & 0x1 == 1)
+        Ok(())
     }
 }
 
 impl TryFrom<u128> for Word72 {
     type Error = Word72Error;
 
-    fn try_from(bits: u128) -> Result<Self, Self::Error> {
+    fn try_from(bits: u128) -> Result<Self> {
         if bits > Self::MAX {
             return Err(Word72Error::Overflow(bits));
         }
@@ -108,5 +129,27 @@ mod tests {
             w.get_bit(Word72::BITS),
             Err(Word72Error::BitIndexOutOfBounds(Word72::BITS))
         );
+    }
+
+    #[test]
+    fn test_set_bit() {
+        let mut w = Word72::default();
+        assert_eq!(w.get_bit(0), Ok(false));
+        assert_eq!(u128::from(w), 0);
+
+        w.set_bit(0).unwrap();
+        assert_eq!(w.get_bit(0), Ok(true));
+        assert_eq!(u128::from(w), 1);
+    }
+
+    #[test]
+    fn test_clear_bit() {
+        let mut w = Word72::try_from(3).unwrap();
+        assert_eq!(w.get_bit(1), Ok(true));
+        assert_eq!(u128::from(w), 3);
+
+        w.clear_bit(1).unwrap();
+        assert_eq!(w.get_bit(1), Ok(false));
+        assert_eq!(u128::from(w), 1);
     }
 }
