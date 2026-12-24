@@ -1,0 +1,144 @@
+use crate::mem::Word72;
+use std::ops::Range;
+
+pub(crate) struct SpeedCoFloat<'a>(&'a Word72);
+
+impl<'a> From<&'a Word72> for SpeedCoFloat<'a> {
+    fn from(value: &'a Word72) -> Self {
+        Self(value)
+    }
+}
+
+/// Floating point representation as described on page 8
+impl SpeedCoFloat<'_> {
+    const FRACTION_SIGN: u32 = 71;
+    const FRACTION: Range<u32> = 36..71;
+    const EXPONENT_SIGN: u32 = 35;
+    const EXPONENT: Range<u32> = 18..35;
+
+    fn fraction_sign(&self) -> bool {
+        self.0
+            .get_bit(Self::FRACTION_SIGN)
+            .expect("Fraction sign bit out of bounds")
+    }
+
+    fn fraction_magnitude(&self) -> u128 {
+        self.0
+            .get_bits(Self::FRACTION)
+            .expect("Fraction bits out of bounds")
+    }
+
+    fn exponent_sign(&self) -> bool {
+        self.0
+            .get_bit(Self::EXPONENT_SIGN)
+            .expect("Exponent sign bit out of bounds")
+    }
+
+    fn exponent_magnitude(&self) -> u128 {
+        self.0
+            .get_bits(Self::EXPONENT)
+            .expect("Exponent bits out of bounds")
+    }
+}
+
+#[expect(
+    clippy::unusual_byte_groupings,
+    reason = "Follows byte grouping from the Speedco manual"
+)]
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sign_extraction() {
+        let cases = [
+            (
+                // f                                     e
+                0b_0_10000000000000000000000000000000000_0_00000000000000001_000000000000000000,
+                false,
+                false,
+            ),
+            (
+                0b_0_10000000000000000000000000000000000_1_00000000000000001_000000000000000000,
+                false,
+                true,
+            ),
+            (
+                0b_1_10000000000000000000000000000000000_1_00000000000000001_000000000000000000,
+                true,
+                true,
+            ),
+            (
+                0b_1_10000000000000000000000000000000000_0_00000000000000001_000000000000000000,
+                true,
+                false,
+            ),
+        ];
+        for (case, expected_frac_sign, expected_exp_sign) in cases {
+            let w = Word72::try_from(case).unwrap();
+            let float = SpeedCoFloat::from(&w);
+            assert_eq!(float.fraction_sign(), expected_frac_sign);
+            assert_eq!(float.exponent_sign(), expected_exp_sign);
+        }
+    }
+
+    #[test]
+    fn test_magnitude_extraction() {
+        let cases: [(u128, u128, u128); 8] = [
+            // 0
+            (
+                0b_0_00000000000000000000000000000000000_0_00000000000000000_000000000000000000,
+                0,
+                0,
+            ),
+            // 0.5
+            (
+                0b_0_10000000000000000000000000000000000_0_00000000000000000_000000000000000000,
+                1 << 34,
+                0,
+            ),
+            // 1
+            (
+                0b_0_10000000000000000000000000000000000_0_00000000000000001_000000000000000000,
+                1 << 34,
+                1,
+            ),
+            // 3
+            (
+                0b_0_11000000000000000000000000000000000_0_00000000000000010_000000000000000000,
+                3 << 33,
+                2,
+            ),
+            // 5
+            (
+                0b_0_10100000000000000000000000000000000_0_00000000000000011_000000000000000000,
+                5 << 32,
+                3,
+            ),
+            // Converted decimal 1 from manual page 8
+            (
+                0b_0_10000000000000000000000000000000001_0_00000000000000001_000000000000000000,
+                (1 << 34) + 1,
+                1,
+            ),
+            // Maximum fraction
+            (
+                0b_0_11111111111111111111111111111111111_0_00000000000000000_000000000000000000,
+                (1 << 35) - 1,
+                0,
+            ),
+            // Maximum exponent
+            (
+                0b_0_10000000000000000000000000000000000_0_11111111111111111_000000000000000000,
+                1 << 34,
+                131071,
+            ),
+        ];
+        for (case, expected_frac_mag, expected_exp_sign) in cases {
+            let w = Word72::try_from(case).unwrap();
+            let float = SpeedCoFloat::from(&w);
+            assert_eq!(float.fraction_magnitude(), expected_frac_mag);
+            assert_eq!(float.exponent_magnitude(), expected_exp_sign);
+        }
+    }
+}

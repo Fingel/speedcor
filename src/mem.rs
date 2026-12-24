@@ -3,7 +3,7 @@ use std::fmt::Display;
 use std::ops::Range;
 
 #[derive(Debug, PartialEq, Eq)]
-enum Word72Error {
+pub(crate) enum Word72Error {
     Overflow { value: u128, width: u32 },
     BitIndexOutOfBounds(u32),
     InvalidBitRange(Range<u32>),
@@ -45,43 +45,43 @@ type Result<T> = std::result::Result<T, Word72Error>;
 /// as well as instruction codes.
 #[repr(transparent)]
 #[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
-struct Word72(u128);
+pub(crate) struct Word72(u128);
 
 impl Word72 {
-    const BITS: u32 = 72;
-    const MIN: u128 = 0;
-    const MAX: u128 = (1 << Self::BITS) - 1;
+    pub(crate) const BITS: u32 = 72;
+    pub(crate) const MIN: u128 = 0;
+    pub(crate) const MAX: u128 = (1 << Self::BITS) - 1;
 
-    fn get_bit(self, index: u32) -> Result<bool> {
+    pub(crate) fn get_bit(self, index: u32) -> Result<bool> {
         Self::check_index(index)?;
         Ok((self.0 >> index) & 0x1 == 1)
     }
 
-    fn set_bit(&mut self, index: u32) -> Result<()> {
+    pub(crate) fn set_bit(&mut self, index: u32) -> Result<()> {
         Self::check_index(index)?;
         self.0 |= 1 << index;
         Ok(())
     }
 
-    fn clear_bit(&mut self, index: u32) -> Result<()> {
+    pub(crate) fn clear_bit(&mut self, index: u32) -> Result<()> {
         Self::check_index(index)?;
         self.0 &= !(1 << index);
         Ok(())
     }
 
-    fn toggle_bit(&mut self, index: u32) -> Result<()> {
+    pub(crate) fn toggle_bit(&mut self, index: u32) -> Result<()> {
         Self::check_index(index)?;
         self.0 ^= 1 << index;
         Ok(())
     }
 
-    fn get_bits(self, range: Range<u32>) -> Result<u128> {
+    pub(crate) fn get_bits(self, range: Range<u32>) -> Result<u128> {
         Self::check_range(&range)?;
         let mask = (1 << (range.end - range.start)) - 1;
         Ok((self.0 >> range.start) & mask)
     }
 
-    fn set_bits(&mut self, range: Range<u32>, value: u128) -> Result<()> {
+    pub(crate) fn set_bits(&mut self, range: Range<u32>, value: u128) -> Result<()> {
         Self::check_range(&range)?;
         let width = range.end - range.start;
         let max = (1u128 << width) - 1;
