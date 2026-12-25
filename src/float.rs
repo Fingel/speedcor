@@ -1,5 +1,8 @@
 use crate::mem::Word72;
-use std::{borrow::Borrow, ops::Range};
+use std::{
+    borrow::{Borrow, BorrowMut},
+    ops::Range,
+};
 
 pub(crate) struct SpeedCoFloat<W>(W);
 
@@ -77,6 +80,15 @@ impl<W: Borrow<Word72>> SpeedCoFloat<W> {
     }
 }
 
+impl<W: BorrowMut<Word72>> SpeedCoFloat<W> {
+    fn negate(&mut self) {
+        self.0
+            .borrow_mut()
+            .toggle_bit(Self::FRACTION_SIGN)
+            .expect("Fraction sign bit out of bounds");
+    }
+}
+
 #[expect(
     clippy::unusual_byte_groupings,
     reason = "Follows byte grouping from the Speedco manual"
@@ -84,6 +96,38 @@ impl<W: Borrow<Word72>> SpeedCoFloat<W> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_negate() {
+        let cases: [(u128, u128); _] = [
+            (
+                // 1 to -1
+                0b_0_10000000000000000000000000000000000_0_00000000000000001_000000000000000000,
+                0b_1_10000000000000000000000000000000000_0_00000000000000001_000000000000000000,
+            ),
+            (
+                // -1 to 1
+                0b_1_10000000000000000000000000000000000_0_00000000000000001_000000000000000000,
+                0b_0_10000000000000000000000000000000000_0_00000000000000001_000000000000000000,
+            ),
+            (
+                // 0 to -0
+                0b_0_00000000000000000000000000000000000_0_00000000000000000_000000000000000000,
+                0b_1_00000000000000000000000000000000000_0_00000000000000000_000000000000000000,
+            ),
+            (
+                // all bits set
+                Word72::MAX,
+                Word72::MAX >> 1,
+            ),
+        ];
+        for (input, expected) in cases {
+            let mut w = Word72::try_from(input).unwrap();
+            let mut f = SpeedCoFloat(&mut w);
+            f.negate();
+            assert_eq!(w, Word72::try_from(expected).unwrap());
+        }
+    }
 
     #[test]
     fn test_normalized() {
