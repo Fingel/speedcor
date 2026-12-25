@@ -28,6 +28,15 @@ impl SpeedCoFloat<'_> {
             .expect("Fraction bits out of bounds")
     }
 
+    fn fraction(&self) -> i64 {
+        let magnitude = self.fraction_magnitude() as i64;
+        if self.fraction_sign() {
+            -magnitude
+        } else {
+            magnitude
+        }
+    }
+
     fn exponent_sign(&self) -> bool {
         self.0
             .get_bit(Self::EXPONENT_SIGN)
@@ -39,6 +48,15 @@ impl SpeedCoFloat<'_> {
             .get_bits(Self::EXPONENT)
             .expect("Exponent bits out of bounds")
     }
+
+    fn exponent(&self) -> i32 {
+        let magnitude = self.exponent_magnitude() as i32;
+        if self.exponent_sign() {
+            -magnitude
+        } else {
+            magnitude
+        }
+    }
 }
 
 #[expect(
@@ -48,6 +66,34 @@ impl SpeedCoFloat<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_signed_component_extraction() {
+        let cases: [(u128, i64, i32); _] = [
+            (
+                0b_0_11111111111111111111111111111111111_1_11111111111111111_000000000000000000,
+                (1 << 35) - 1,
+                -((1 << 17) - 1),
+            ),
+            (
+                0b_1_11111111111111111111111111111111111_0_11111111111111111_000000000000000000,
+                -((1 << 35) - 1),
+                (1 << 17) - 1,
+            ),
+            (
+                0b_1_00000000000000000000000000000000000_1_00000000000000000_000000000000000000,
+                0,
+                0,
+            ),
+        ];
+
+        for (input, expected_fraction, expected_exponent) in cases {
+            let w = Word72::try_from(input).unwrap();
+            let float = SpeedCoFloat::from(&w);
+            assert_eq!(float.fraction(), expected_fraction);
+            assert_eq!(float.exponent(), expected_exponent);
+        }
+    }
 
     #[test]
     fn test_sign_extraction() {
@@ -84,7 +130,8 @@ mod tests {
 
     #[test]
     fn test_magnitude_extraction() {
-        let cases: [(u128, u128, u128); 8] = [
+        // case, expected fraction, expected exponent
+        let cases: [(u128, u128, u128); _] = [
             // 0
             (
                 0b_0_00000000000000000000000000000000000_0_00000000000000000_000000000000000000,
@@ -121,17 +168,17 @@ mod tests {
                 (1 << 34) + 1,
                 1,
             ),
-            // Maximum fraction
+            // Max fraction
             (
                 0b_0_11111111111111111111111111111111111_0_00000000000000000_000000000000000000,
                 (1 << 35) - 1,
                 0,
             ),
-            // Maximum exponent
+            // Max exponent
             (
                 0b_0_10000000000000000000000000000000000_0_11111111111111111_000000000000000000,
                 1 << 34,
-                131071,
+                (1 << 17) - 1,
             ),
         ];
         for (case, expected_frac_mag, expected_exp_sign) in cases {
