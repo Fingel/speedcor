@@ -4,6 +4,7 @@ use std::{
     ops::Range,
 };
 
+/// Floating point representation as described on page 8
 pub(crate) struct SpeedCoFloat<W>(W);
 
 impl<W> SpeedCoFloat<W> {
@@ -19,7 +20,6 @@ impl<W: Borrow<Word72>> From<W> for SpeedCoFloat<W> {
     }
 }
 
-/// Floating point representation as described on page 8
 impl<W: Borrow<Word72>> SpeedCoFloat<W> {
     fn fraction_sign(&self) -> bool {
         self.0
