@@ -57,6 +57,18 @@ impl SpeedCoFloat<'_> {
             magnitude
         }
     }
+
+    fn is_zero(&self) -> bool {
+        self.fraction_magnitude() == 0
+    }
+
+    /// A normalize float requires 0.5 <= |F| < 1.0 OR F == 0
+    /// In other words, the most significant bit of the fraction must be set
+    /// or the fraction must be zero.
+    /// See manual page 8
+    fn is_normalized(&self) -> bool {
+        self.is_zero() || self.fraction_magnitude() & (1 << 34) != 0
+    }
 }
 
 #[expect(
@@ -66,6 +78,34 @@ impl SpeedCoFloat<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_normalized() {
+        let cases: [(u128, bool); _] = [
+            (
+                0b_0_00000000000000000000000000000000000_0_00000000000000000_000000000000000000,
+                true,
+            ),
+            (
+                0b_0_10000000000000000000000000000000000_0_00000000000000001_000000000000000000,
+                true,
+            ),
+            (
+                0b_0_01000000000000000000000000000000000_0_00000000000000001_000000000000000000,
+                false,
+            ),
+            // Zero fraction with exponent -235 (manual, pages 9–10)
+            (
+                0b_0_00000000000000000000000000000000000_1_00000000011101011_000000000000000000,
+                true,
+            ),
+        ];
+        for (input, expected) in cases {
+            let w = Word72::try_from(input).unwrap();
+            let float = SpeedCoFloat::from(&w);
+            assert_eq!(float.is_normalized(), expected);
+        }
+    }
 
     #[test]
     fn test_signed_component_extraction() {
