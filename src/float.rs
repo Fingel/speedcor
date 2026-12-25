@@ -1,29 +1,33 @@
 use crate::mem::Word72;
-use std::ops::Range;
+use std::{borrow::Borrow, ops::Range};
 
-pub(crate) struct SpeedCoFloat<'a>(&'a Word72);
+pub(crate) struct SpeedCoFloat<W>(W);
 
-impl<'a> From<&'a Word72> for SpeedCoFloat<'a> {
-    fn from(value: &'a Word72) -> Self {
+impl<W> SpeedCoFloat<W> {
+    const FRACTION_SIGN: u32 = 71;
+    const FRACTION: Range<u32> = 36..71;
+    const EXPONENT_SIGN: u32 = 35;
+    const EXPONENT: Range<u32> = 18..35;
+}
+
+impl<W: Borrow<Word72>> From<W> for SpeedCoFloat<W> {
+    fn from(value: W) -> Self {
         Self(value)
     }
 }
 
 /// Floating point representation as described on page 8
-impl SpeedCoFloat<'_> {
-    const FRACTION_SIGN: u32 = 71;
-    const FRACTION: Range<u32> = 36..71;
-    const EXPONENT_SIGN: u32 = 35;
-    const EXPONENT: Range<u32> = 18..35;
-
+impl<W: Borrow<Word72>> SpeedCoFloat<W> {
     fn fraction_sign(&self) -> bool {
         self.0
+            .borrow()
             .get_bit(Self::FRACTION_SIGN)
             .expect("Fraction sign bit out of bounds")
     }
 
     fn fraction_magnitude(&self) -> u128 {
         self.0
+            .borrow()
             .get_bits(Self::FRACTION)
             .expect("Fraction bits out of bounds")
     }
@@ -39,12 +43,14 @@ impl SpeedCoFloat<'_> {
 
     fn exponent_sign(&self) -> bool {
         self.0
+            .borrow()
             .get_bit(Self::EXPONENT_SIGN)
             .expect("Exponent sign bit out of bounds")
     }
 
     fn exponent_magnitude(&self) -> u128 {
         self.0
+            .borrow()
             .get_bits(Self::EXPONENT)
             .expect("Exponent bits out of bounds")
     }
