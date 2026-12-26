@@ -1,36 +1,36 @@
 use crate::mem::Word72;
-use std::{
-    borrow::{Borrow, BorrowMut},
-    ops::Range,
-};
+use std::ops::Range;
 
 /// Floating point representation as described on page 8
-pub(crate) struct SpeedCoFloat<W>(W);
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SpeedCoFloat(Word72);
 
-impl<W> SpeedCoFloat<W> {
+impl From<Word72> for SpeedCoFloat {
+    fn from(word: Word72) -> Self {
+        Self(word)
+    }
+}
+
+impl From<SpeedCoFloat> for Word72 {
+    fn from(float: SpeedCoFloat) -> Self {
+        float.0
+    }
+}
+
+impl SpeedCoFloat {
     const FRACTION_SIGN: u32 = 71;
     const FRACTION: Range<u32> = 36..71;
     const EXPONENT_SIGN: u32 = 35;
     const EXPONENT: Range<u32> = 18..35;
-}
 
-impl<W: Borrow<Word72>> From<W> for SpeedCoFloat<W> {
-    fn from(value: W) -> Self {
-        Self(value)
-    }
-}
-
-impl<W: Borrow<Word72>> SpeedCoFloat<W> {
     fn fraction_sign(&self) -> bool {
         self.0
-            .borrow()
             .get_bit(Self::FRACTION_SIGN)
             .expect("Fraction sign bit out of bounds")
     }
 
     fn fraction_magnitude(&self) -> u128 {
         self.0
-            .borrow()
             .get_bits(Self::FRACTION)
             .expect("Fraction bits out of bounds")
     }
@@ -46,14 +46,12 @@ impl<W: Borrow<Word72>> SpeedCoFloat<W> {
 
     fn exponent_sign(&self) -> bool {
         self.0
-            .borrow()
             .get_bit(Self::EXPONENT_SIGN)
             .expect("Exponent sign bit out of bounds")
     }
 
     fn exponent_magnitude(&self) -> u128 {
         self.0
-            .borrow()
             .get_bits(Self::EXPONENT)
             .expect("Exponent bits out of bounds")
     }
@@ -71,19 +69,16 @@ impl<W: Borrow<Word72>> SpeedCoFloat<W> {
         self.fraction_magnitude() == 0
     }
 
-    /// A normalize float requires 0.5 <= |F| < 1.0 OR F == 0
+    /// A normalized float requires 0.5 <= |F| < 1.0 OR F == 0
     /// In other words, the most significant bit of the fraction must be set
     /// or the fraction must be zero.
     /// See manual page 8
     fn is_normalized(&self) -> bool {
         self.is_zero() || self.fraction_magnitude() & (1 << 34) != 0
     }
-}
 
-impl<W: BorrowMut<Word72>> SpeedCoFloat<W> {
     fn negate(&mut self) {
         self.0
-            .borrow_mut()
             .toggle_bit(Self::FRACTION_SIGN)
             .expect("Fraction sign bit out of bounds");
     }
@@ -122,10 +117,12 @@ mod tests {
             ),
         ];
         for (input, expected) in cases {
-            let mut w = Word72::try_from(input).unwrap();
-            let mut f = SpeedCoFloat(&mut w);
-            f.negate();
-            assert_eq!(w, Word72::try_from(expected).unwrap());
+            let word = Word72::try_from(input).unwrap();
+            let original = SpeedCoFloat::from(word);
+            let mut copy = original;
+            copy.negate();
+            assert_eq!(Word72::from(copy), Word72::try_from(expected).unwrap());
+            assert_eq!(Word72::from(original), word);
         }
     }
 
@@ -144,7 +141,7 @@ mod tests {
                 0b_0_01000000000000000000000000000000000_0_00000000000000001_000000000000000000,
                 false,
             ),
-            // Zero fraction with exponent -235 (manual, pages 9–10)
+            // Zero fraction with exponent -235 (manual pages 9-10)
             (
                 0b_0_00000000000000000000000000000000000_1_00000000011101011_000000000000000000,
                 true,
@@ -152,7 +149,7 @@ mod tests {
         ];
         for (input, expected) in cases {
             let w = Word72::try_from(input).unwrap();
-            let float = SpeedCoFloat::from(&w);
+            let float = SpeedCoFloat::from(w);
             assert_eq!(float.is_normalized(), expected);
         }
     }
@@ -179,7 +176,7 @@ mod tests {
 
         for (input, expected_fraction, expected_exponent) in cases {
             let w = Word72::try_from(input).unwrap();
-            let float = SpeedCoFloat::from(&w);
+            let float = SpeedCoFloat::from(w);
             assert_eq!(float.fraction(), expected_fraction);
             assert_eq!(float.exponent(), expected_exponent);
         }
@@ -212,7 +209,7 @@ mod tests {
         ];
         for (case, expected_frac_sign, expected_exp_sign) in cases {
             let w = Word72::try_from(case).unwrap();
-            let float = SpeedCoFloat::from(&w);
+            let float = SpeedCoFloat::from(w);
             assert_eq!(float.fraction_sign(), expected_frac_sign);
             assert_eq!(float.exponent_sign(), expected_exp_sign);
         }
@@ -273,7 +270,7 @@ mod tests {
         ];
         for (case, expected_frac_mag, expected_exp_sign) in cases {
             let w = Word72::try_from(case).unwrap();
-            let float = SpeedCoFloat::from(&w);
+            let float = SpeedCoFloat::from(w);
             assert_eq!(float.fraction_magnitude(), expected_frac_mag);
             assert_eq!(float.exponent_magnitude(), expected_exp_sign);
         }
