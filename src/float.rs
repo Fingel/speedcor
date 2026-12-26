@@ -76,6 +76,14 @@ impl SpeedCoFloat {
     fn is_normalized(&self) -> bool {
         self.is_zero() || self.fraction_magnitude() & (1 << 34) != 0
     }
+
+    #[must_use]
+    fn abs(mut self) -> Self {
+        self.0
+            .clear_bit(Self::FRACTION_SIGN)
+            .expect("Fraction sign bit out of bounds");
+        self
+    }
 }
 
 impl Neg for SpeedCoFloat {
@@ -96,6 +104,31 @@ impl Neg for SpeedCoFloat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_abs() {
+        let cases: [(u128, u128); _] = [
+            (
+                // 1 to 1
+                0b_0_10000000000000000000000000000000000_0_00000000000000001_000000000000000000,
+                0b_0_10000000000000000000000000000000000_0_00000000000000001_000000000000000000,
+            ),
+            (
+                // -1 to 1
+                0b_1_10000000000000000000000000000000000_0_00000000000000001_000000000000000000,
+                0b_0_10000000000000000000000000000000000_0_00000000000000001_000000000000000000,
+            ),
+            (Word72::MAX, Word72::MAX >> 1),
+        ];
+        for (input, expected) in cases {
+            let word = Word72::try_from(input).unwrap();
+            let float = SpeedCoFloat::from(word);
+            assert_eq!(
+                Word72::from(float.abs()),
+                Word72::try_from(expected).unwrap()
+            );
+        }
+    }
 
     #[test]
     fn test_negate() {
