@@ -1,5 +1,5 @@
 use crate::mem::Word72;
-use std::ops::Range;
+use std::ops::{Neg, Range};
 
 /// Floating point representation as described on page 8
 #[derive(Debug, Clone, Copy)]
@@ -76,11 +76,16 @@ impl SpeedCoFloat {
     fn is_normalized(&self) -> bool {
         self.is_zero() || self.fraction_magnitude() & (1 << 34) != 0
     }
+}
 
-    fn negate(&mut self) {
+impl Neg for SpeedCoFloat {
+    type Output = Self;
+
+    fn neg(mut self) -> Self {
         self.0
             .toggle_bit(Self::FRACTION_SIGN)
             .expect("Fraction sign bit out of bounds");
+        self
     }
 }
 
@@ -118,11 +123,8 @@ mod tests {
         ];
         for (input, expected) in cases {
             let word = Word72::try_from(input).unwrap();
-            let original = SpeedCoFloat::from(word);
-            let mut copy = original;
-            copy.negate();
-            assert_eq!(Word72::from(copy), Word72::try_from(expected).unwrap());
-            assert_eq!(Word72::from(original), word);
+            let float = SpeedCoFloat::from(word);
+            assert_eq!(Word72::from(-float), Word72::try_from(expected).unwrap());
         }
     }
 
