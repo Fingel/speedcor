@@ -1,10 +1,15 @@
 use crate::mem::Word72;
 use std::ops::{Neg, Range};
 
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub(crate) enum SpeedCoFloatError {
+    ExponentOverflow(i32),
+}
+
 /// Floating point representation as described on page 8, modeled as closely as possible.
 /// Uses Word72 as underlying storage and is limited to it's capacity.
 /// See IntermediateFloat for a larger representation that can accommodate arithmetic results.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(crate) struct SpeedCoFloat(Word72);
 
 impl From<Word72> for SpeedCoFloat {
@@ -99,6 +104,33 @@ impl Neg for SpeedCoFloat {
     }
 }
 
+// Implementation for "packing" out intermediate representation into a `SpeedCoFloat`
+impl TryFrom<IntermediateFloat> for SpeedCoFloat {
+    type Error = SpeedCoFloatError;
+
+    fn try_from(mut value: IntermediateFloat) -> Result<Self, Self::Error> {
+        value.normalize();
+        let exponent_magnitude = u128::from(value.exponent.unsigned_abs());
+        if exponent_magnitude >= 1 << 17 {
+            return Err(SpeedCoFloatError::ExponentOverflow(value.exponent));
+        }
+        let mut w = Word72::default();
+        if value.sign {
+            w.set_bit(Self::FRACTION_SIGN)
+                .expect("Fraction sign bit out of bounds");
+        }
+        w.set_bits(Self::FRACTION, value.magnitude)
+            .expect("Fraction bits out of bounds");
+        if value.exponent.is_negative() {
+            w.set_bit(Self::EXPONENT_SIGN)
+                .expect("Exponent sign bit out of bounds");
+        }
+        w.set_bits(Self::EXPONENT, exponent_magnitude)
+            .expect("Exponent bits out of bounds");
+        Ok(Self::from(w))
+    }
+}
+
 /// An intermediate struct to accommodate artithmetic operations on SpeedCoFloat whose
 /// results would exceed the capacity of at Word72.
 ///
@@ -125,10 +157,14 @@ impl From<SpeedCoFloat> for IntermediateFloat {
 }
 
 impl IntermediateFloat {
-    // From the manual page 9:
-    // ...if this absolute value falls outside this range, however,
-    // the fractional part itself is shifted to the left or right as
-    // necessary to restore it to this range, and the exponent is modified accordingly
+    /// From the manual page 9:
+    /// ...if this absolute value falls outside this range, however,
+    /// the fractional part itself is shifted to the left or right as
+    /// necessary to restore it to this range, and the exponent is modified accordingly
+    ///
+    /// This normalizes the fractoin by shifting and adjusting the exponent, however
+    /// the resulting exponent may still be out of range for a SpeedCoFloat. Bounds
+    /// are checked during conversion (SpeedCoFloat::try_from)
     fn normalize(&mut self) {
         if self.magnitude == 0 {
             return;
@@ -165,6 +201,69 @@ mod tests {
     }
 
     #[test]
+    fn test_packing() {
+        let cases: [(IntermediateFloat, u128); _] = [
+            (
+                // Zero
+                ifloat(false, 0, 0),
+                0b_0_00000000000000000000000000000000000_0_00000000000000000_000000000000000000,
+            ),
+            (
+                // Negative zero
+                ifloat(true, 0, 0),
+                0b_1_00000000000000000000000000000000000_0_00000000000000000_000000000000000000,
+            ),
+            (
+                // 1
+                ifloat(false, 1 << 34, 1),
+                0b_0_10000000000000000000000000000000000_0_00000000000000001_000000000000000000,
+            ),
+            (
+                // -0.25
+                ifloat(true, 1 << 34, -1),
+                0b_1_10000000000000000000000000000000000_1_00000000000000001_000000000000000000,
+            ),
+            (
+                // Max fraction and max exponent
+                ifloat(false, (1 << 35) - 1, (1 << 17) - 1),
+                0b_0_11111111111111111111111111111111111_0_11111111111111111_000000000000000000,
+            ),
+            (
+                // Maximum negative exponent
+                ifloat(false, 1 << 34, -((1 << 17) - 1)),
+                0b_0_10000000000000000000000000000000000_1_11111111111111111_000000000000000000,
+            ),
+            (
+                // Normalized 1.5 x 2^2 -> 0.75 x 2^3
+                ifloat(false, 3 << 34, 2),
+                0b_0_11000000000000000000000000000000000_0_00000000000000011_000000000000000000,
+            ),
+        ];
+        for (input, expected) in cases {
+            let packed = SpeedCoFloat::try_from(input).unwrap();
+            assert_eq!(u128::from(packed.0), expected);
+        }
+    }
+
+    #[test]
+    fn test_packing_exp_overflow() {
+        let cases: [(IntermediateFloat, i32); _] = [
+            // Positive exponent overflow
+            (ifloat(false, 1 << 34, 1 << 17), 1 << 17), // forgot -1 !
+            // Negative exponent overflow
+            (ifloat(false, 1 << 34, -(1 << 17)), -(1 << 17)),
+            // Overflow after normalization
+            (ifloat(false, 1 << 35, 131071), 131072),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                SpeedCoFloat::try_from(input.clone()),
+                Err(SpeedCoFloatError::ExponentOverflow(expected))
+            );
+        }
+    }
+
+    #[test]
     fn test_normalize() {
         let cases = [
             // Zero
@@ -181,7 +280,7 @@ mod tests {
             (ifloat(false, 1 << 35, 0), ifloat(false, 1 << 34, 1)),
             // -2.0 x 2^0 -> -0.5 x 2^2
             (ifloat(true, 1 << 36, 0), ifloat(true, 1 << 34, 2)),
-            // 1.5 × 2^2 -> 0.75 x 2^3
+            // 1.5 x 2^2 -> 0.75 x 2^3
             (ifloat(false, 3 << 34, 2), ifloat(false, 3 << 33, 3)),
         ];
         for (mut input, expected) in cases {
