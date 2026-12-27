@@ -1,7 +1,9 @@
 use crate::mem::Word72;
 use std::ops::{Neg, Range};
 
-/// Floating point representation as described on page 8
+/// Floating point representation as described on page 8, modeled as closely as possible.
+/// Uses Word72 as underlying storage and is limited to it's capacity.
+/// See IntermediateFloat for a larger representation that can accommodate arithmetic results.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SpeedCoFloat(Word72);
 
@@ -97,6 +99,54 @@ impl Neg for SpeedCoFloat {
     }
 }
 
+/// An intermediate struct to accommodate artithmetic operations on SpeedCoFloat whose
+/// results would exceed the capacity of at Word72.
+///
+/// The 701 supported this using the Accumulator and Multiplier Quoutient registers
+/// (AC and MQ). Here, we attempt to simulate that behavior in arithmetic using
+/// Rust's native integer types.
+///
+/// Note that the magnitude has an implied binary point 35 bits from the right.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IntermediateFloat {
+    sign: bool,
+    magnitude: u128,
+    exponent: i32,
+}
+
+impl From<SpeedCoFloat> for IntermediateFloat {
+    fn from(value: SpeedCoFloat) -> Self {
+        Self {
+            sign: value.fraction_sign(),
+            magnitude: value.fraction_magnitude(),
+            exponent: value.exponent(),
+        }
+    }
+}
+
+impl IntermediateFloat {
+    // From the manual page 9:
+    // ...if this absolute value falls outside this range, however,
+    // the fractional part itself is shifted to the left or right as
+    // necessary to restore it to this range, and the exponent is modified accordingly
+    fn normalize(&mut self) {
+        if self.magnitude == 0 {
+            return;
+        }
+        // TODO: These while loops could be optimized. Check out .leading_zeros()
+        // Shift left and decrement exponent until normalized
+        while self.magnitude < (1 << 34) {
+            self.magnitude <<= 1;
+            self.exponent -= 1;
+        }
+        // Shift right and increment exponent until normalized
+        while self.magnitude >= (1 << 35) {
+            self.magnitude >>= 1;
+            self.exponent += 1;
+        }
+    }
+}
+
 #[expect(
     clippy::unusual_byte_groupings,
     reason = "Follows byte grouping from the Speedco manual"
@@ -104,6 +154,41 @@ impl Neg for SpeedCoFloat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Helper to create an IntermediateFloat for testing
+    fn ifloat(sign: bool, magnitude: u128, exponent: i32) -> IntermediateFloat {
+        IntermediateFloat {
+            sign,
+            magnitude,
+            exponent,
+        }
+    }
+
+    #[test]
+    fn test_normalize() {
+        let cases = [
+            // Zero
+            (ifloat(false, 0, 0), ifloat(false, 0, 0)),
+            // Negative 0
+            (ifloat(true, 0, 0), ifloat(true, 0, 0)),
+            // Already normalized
+            (ifloat(false, 1 << 34, 1), ifloat(false, 1 << 34, 1)),
+            // 0.25 x 2^2 -> 0.5 x 2^1
+            (ifloat(false, 1 << 33, 2), ifloat(false, 1 << 34, 1)),
+            // -0.125 x 2^3 -> -0.5 x 2^1
+            (ifloat(true, 1 << 32, 3), ifloat(true, 1 << 34, 1)),
+            // 1.0 x 2^0 -> 0.5 x 2^1
+            (ifloat(false, 1 << 35, 0), ifloat(false, 1 << 34, 1)),
+            // -2.0 x 2^0 -> -0.5 x 2^2
+            (ifloat(true, 1 << 36, 0), ifloat(true, 1 << 34, 2)),
+            // 1.5 × 2^2 -> 0.75 x 2^3
+            (ifloat(false, 3 << 34, 2), ifloat(false, 3 << 33, 3)),
+        ];
+        for (mut input, expected) in cases {
+            input.normalize();
+            assert_eq!(input, expected);
+        }
+    }
 
     #[test]
     fn test_abs() {
