@@ -188,6 +188,13 @@ impl SpeedCoFloat {
         })
     }
 
+    /// Subtraction as described on page 10 of the manual.
+    pub(crate) fn checked_sub(self, rhs: Self) -> Result<Self, SpeedCoFloatError> {
+        // The manual states that negation is implemented exactly the same as
+        // addition, so we just use addition
+        self.checked_add(-rhs)
+    }
+
     /// Division as described on page 10 of the manual
     pub(crate) fn checked_div(self, rhs: Self) -> Result<Self, SpeedCoFloatError> {
         if rhs.is_zero() {
@@ -501,6 +508,28 @@ mod tests {
             decimal("0").checked_add(decimal("0.01")),
             Ok(decimal("0.01"))
         );
+    }
+
+    #[test]
+    fn test_checked_sub() {
+        for (a, b, difference) in [
+            ("0.5", "0.25", "0.25"),
+            ("0.25", "0.5", "-0.25"),
+            ("0.5", "-0.25", "0.75"),
+            ("-0.5", "0.25", "-0.75"),
+            ("-0.5", "-0.25", "-0.25"),
+            ("0.25", "-0.25", "0.5"),
+            ("0.75", "0.5", "0.25"),
+            ("0.5", "0", "0.5"),
+            ("0", "0.5", "-0.5"),
+            ("0.01", "0", "0.01"),
+        ] {
+            assert_eq!(
+                decimal(a).checked_sub(decimal(b)),
+                Ok(decimal(difference)),
+                "{a} - {b}"
+            );
+        }
     }
 
     #[test]
