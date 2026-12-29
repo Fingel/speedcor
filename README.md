@@ -19,6 +19,9 @@ historically accurate implementations of SpeedCo as it would have been on the
 701. Early programming languages were closely tied to the machines they were
 available on - and SpeedCo predates IEEE 754 Floating Point by several decades!
 
+<img width="1174" height="523" alt="float" src="https://github.com/user-attachments/assets/829255e1-321d-4547-b086-f41f03520513" />
+
+
 The source code in [src/float.rs](src/float.rs) attempts to re-create these
 implementations. All functions and tests use pure integer arithmetic, there
 should not be a single Rust floating point created at any point. The underlying
