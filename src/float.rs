@@ -146,6 +146,48 @@ impl SpeedCoFloat {
         })
     }
 
+    /// Addition as described on page 9 of the manual
+    pub(crate) fn checked_add(self, rhs: Self) -> Result<Self, SpeedCoFloatError> {
+        let mut a = self.normalized_parts();
+        let mut b = rhs.normalized_parts();
+
+        // In the case where the two operands are exactly equal and of opposite
+        // sign, plus zero is stored as the fractional part of the result, and
+        // the decimal equivalent of the stored exponent of the result becomes
+        // minus 235.
+        // This is to avoid precision loss when using 0 in arithematic operations.
+        if a.magnitude == b.magnitude && a.exponent == b.exponent && a.sign != b.sign {
+            return Self::try_from(IntermediateFloat {
+                sign: false,
+                magnitude: 0,
+                exponent: -235,
+            });
+        }
+
+        // The exponent at A is compared with the exponent at B. If these
+        // exponents are not equal, the fractional part associated with the
+        // smaller exponent is shifted to the right as many binary places as are
+        // necessary to make the two exponents equal.
+        while a.exponent != b.exponent {
+            if a.exponent < b.exponent {
+                a.magnitude >>= 1;
+                a.exponent += 1;
+            } else {
+                b.magnitude >>= 1;
+                b.exponent += 1;
+            }
+        }
+
+        // The fractional parts are then added algebraically.
+        let frac_sum = a.fraction() + b.fraction();
+
+        Self::try_from(IntermediateFloat {
+            sign: frac_sum.is_negative(),
+            magnitude: frac_sum.unsigned_abs(),
+            exponent: a.exponent,
+        })
+    }
+
     /// Division as described on page 10 of the manual
     pub(crate) fn checked_div(self, rhs: Self) -> Result<Self, SpeedCoFloatError> {
         if rhs.is_zero() {
@@ -219,9 +261,17 @@ impl SpeedCoFloat {
             return Err(SpeedCoFloatError::InvalidDecimalExponent(exponent));
         }
 
+        // Manual page 10: hints that 0 may have been stored with an exponent of
+        // -235. This avoids magnitude loss during exponent alignment when
+        // adding 0 to small values. Without this, "0.0" + 0.01" would lose
+        // value, ending up with a decimal representation roughly equal to 0.
+        // This is called "exact cancellation"
         if digits == 0 {
-            let zero = Self::from(Word72::default());
-            return Ok(if sign { -zero } else { zero });
+            return Self::try_from(IntermediateFloat {
+                sign,
+                magnitude: 0,
+                exponent: -235,
+            });
         }
 
         while digits < SCALE / 10 {
@@ -355,6 +405,12 @@ impl IntermediateFloat {
             self.exponent += 1;
         }
     }
+
+    /// Convenience function for obtaining the signed fractional part
+    fn fraction(&self) -> i128 {
+        let magnitude = self.magnitude as i128;
+        if self.sign { -magnitude } else { magnitude }
+    }
 }
 
 /// Rounded division. The SpeedCo explicitly states this is needed for division,
@@ -422,6 +478,29 @@ mod tests {
         // to result in the stored binary number 1 + 2^-34."
         assert_eq!(one.fraction(), 1 + (1 << 34));
         assert_eq!(one.exponent(), 1);
+    }
+
+    #[test]
+    fn test_checked_add() {
+        for (a, b, sum) in [
+            ("0.5", "0.25", "0.75"),
+            ("0.25", "0.5", "0.75"),
+            ("0.5", "-0.25", "0.25"),
+            ("-0.5", "0.25", "-0.25"),
+            ("-0.5", "-0.25", "-0.75"),
+            ("0.25", "0.25", "0.5"),
+            ("0.75", "-0.5", "0.25"),
+        ] {
+            assert_eq!(decimal(a).checked_add(decimal(b)), Ok(decimal(sum)),);
+        }
+    }
+
+    #[test]
+    fn test_add_zero_uh_oh() {
+        assert_eq!(
+            decimal("0").checked_add(decimal("0.01")),
+            Ok(decimal("0.01"))
+        );
     }
 
     #[test]
