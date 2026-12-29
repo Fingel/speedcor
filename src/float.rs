@@ -4,6 +4,9 @@ use std::ops::{Neg, Range};
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(crate) enum SpeedCoFloatError {
     ExponentOverflow(i32),
+    InvalidDecimalFraction(u64),
+    InvalidDecimalExponent(i16),
+    DivisionByZero,
 }
 
 /// Floating point representation as described on page 8, modeled as closely as possible.
@@ -29,6 +32,9 @@ impl SpeedCoFloat {
     const FRACTION: Range<u32> = 36..71;
     const EXPONENT_SIGN: u32 = 35;
     const EXPONENT: Range<u32> = 18..35;
+    const FRACTION_BITS: u32 = 35;
+    // The denominator scale for the fraction part
+    const FRACTION_SCALE: u128 = 1 << Self::FRACTION_BITS;
 
     fn fraction_sign(&self) -> bool {
         self.0
@@ -90,6 +96,175 @@ impl SpeedCoFloat {
             .clear_bit(Self::FRACTION_SIGN)
             .expect("Fraction sign bit out of bounds");
         self
+    }
+
+    /// Constructs an IntermediateFloat, normalizes it and returns it.
+    fn normalized_parts(self) -> IntermediateFloat {
+        let mut value = IntermediateFloat::from(self);
+        value.normalize();
+        value
+    }
+
+    /// Multiplication as described on page 10 of the manual.
+    pub(crate) fn checked_mul(self, rhs: Self) -> Result<Self, SpeedCoFloatError> {
+        let a = self.normalized_parts();
+        let b = rhs.normalized_parts();
+
+        // "Two computations are performed:
+        // In one, the frac tional part at A is multiplied by the fractional
+        // part at B"
+        let product = a.magnitude * b.magnitude;
+
+        // In the other, the exponent at A is added to the exponent at B.
+        let exponent_sum = a.exponent + b.exponent;
+
+        // The result of multiplying the fractional parts is widened, we use the
+        // simulated AC and MQ registers, which is 70 bits wide.
+        let product_scale = Self::FRACTION_SCALE * Self::FRACTION_SCALE;
+
+        // The absolute value of the product of the fractional parts is then
+        // checked.
+        let (fraction, exponent) = if product >= product_scale / 2 {
+            // If this absolute value is equal to or greater than
+            // one-half, the product of the fractional parts is then the
+            // fractional part of the product, and the sum of the exponents is
+            // the exponent of the product.
+            (product, exponent_sum)
+        } else {
+            // If, on the other hand, the
+            // absolute value of the product of the fractional parts is less
+            // than one-half, the fractional part of the product is obtained by
+            // doubling the product of the fractional parts, and the exponent of
+            // the product is formed by reducing the sum of the exponents by one
+            (product * 2, exponent_sum - 1)
+        };
+
+        Self::try_from(IntermediateFloat {
+            sign: a.sign ^ b.sign,
+            magnitude: fraction >> Self::FRACTION_BITS, // Undo the widening from multiplication, retaining AC
+            exponent,
+        })
+    }
+
+    /// Division as described on page 10 of the manual
+    pub(crate) fn checked_div(self, rhs: Self) -> Result<Self, SpeedCoFloatError> {
+        if rhs.is_zero() {
+            return Err(SpeedCoFloatError::DivisionByZero);
+        }
+
+        let a = self.normalized_parts();
+        let b = rhs.normalized_parts();
+
+        // Manual: "...one-half of the fractional part at A is divided by the
+        // fractional part at B to obtain a 35-bit rounded quotient"
+        // rounded quotient -> div_round
+        let dividend = (a.magnitude << Self::FRACTION_BITS) / 2;
+        let quotient = div_round(dividend, b.magnitude);
+
+        // manual: "...In the other, the exponent at B is subtracted
+        // from the exponent at A"
+        let exponent_diff = a.exponent - b.exponent;
+
+        // manual: "...The absolute value of the quotient of the fractional
+        // parts is then checked.
+        let (quotient, exponent) = if quotient < Self::FRACTION_SCALE / 2 {
+            // If this absolute value is less than one-half,
+            // the fractional part of the quotient is taken as twice the quotient of
+            // the fractional parts, and the difference of the exponents is the
+            // exponent of the quotient."
+            (quotient * 2, exponent_diff)
+        } else {
+            // If, on the other hand, the
+            // absolute value of the quotient of the fractional parts is greater
+            // than or equal to one-half, the fractional part of the quotient is
+            // taken as the quotient of the fractional parts, and the exponent
+            // of the quotient is formed by increasing the difference of
+            // the exponents by one.
+            (quotient, exponent_diff + 1)
+        };
+
+        Self::try_from(IntermediateFloat {
+            sign: a.sign ^ b.sign,
+            magnitude: quotient,
+            exponent,
+        })
+    }
+
+    /// A potential decimal to float conversion routine. This would have been
+    /// part of the original SpeedCo source, but we don't have access to it.
+    /// What we do have is the 701 manual, which gives details about the
+    /// arithmetic hardware available. Importantly, we have the AC and MQ
+    /// registers which are documented as accommodating overflow during
+    /// multiplication and division. This is the simplest algorithm for
+    /// converting decimal fractions to binary floats I could come up with It
+    /// does appear that the 701 would have been capable of performing this
+    /// operation, with the possible exception of the while loops, which may
+    /// have utilized a lookup table or at least a partial one in the original
+    /// implementation.
+    pub(crate) fn from_decimal(
+        sign: bool,
+        mut digits: u64,
+        mut exponent: i16,
+    ) -> Result<Self, SpeedCoFloatError> {
+        const SCALE: u64 = 10_000_000_000;
+
+        if digits >= SCALE {
+            return Err(SpeedCoFloatError::InvalidDecimalFraction(digits));
+        }
+
+        // Manual: "In this connection the programmer should not attempt to
+        // print any quantity whose decimal exponent is larger, in absolute
+        // value, than 236"
+        if exponent.unsigned_abs() > 236 {
+            return Err(SpeedCoFloatError::InvalidDecimalExponent(exponent));
+        }
+
+        if digits == 0 {
+            let zero = Self::from(Word72::default());
+            return Ok(if sign { -zero } else { zero });
+        }
+
+        while digits < SCALE / 10 {
+            digits *= 10;
+            exponent -= 1;
+        }
+
+        let ac = u128::from(digits); // Accumulator (AC) register
+        let divisor = u128::from(SCALE);
+        let mq = divisor / 2; // Multiplicand quotient (MQ) register
+        let dividend = (ac << Self::FRACTION_BITS) | mq; // Combined AC and MQ registers available to long shift
+
+        let mut value = Self::try_from(IntermediateFloat {
+            sign,
+            magnitude: dividend / divisor,
+            exponent: 0,
+        })?;
+
+        // Use exact binary ten
+        let ten = Self::try_from(IntermediateFloat {
+            sign: false,
+            magnitude: 10 * Self::FRACTION_SCALE,
+            exponent: 0,
+        })?;
+
+        // These while loops may exceed the computation budget of the 701. It's
+        // possible, maybe even likely, that the original SpeedCo implementation
+        // used a lookup table for powers of 10 here. However, every power of 10
+        // up to 236 would have used up a substantial amount of memory, so it's
+        // possible there was some kind of trickery, maybe using a partial
+        // lookup table followed by a smaller amount of computation.
+
+        while exponent > 0 {
+            value = value.checked_mul(ten)?;
+            exponent -= 1;
+        }
+
+        while exponent < 0 {
+            value = value.checked_div(ten)?;
+            exponent += 1;
+        }
+
+        Ok(value)
     }
 }
 
@@ -169,7 +344,6 @@ impl IntermediateFloat {
         if self.magnitude == 0 {
             return;
         }
-        // TODO: These while loops could be optimized. Check out .leading_zeros()
         // Shift left and decrement exponent until normalized
         while self.magnitude < (1 << 34) {
             self.magnitude <<= 1;
@@ -181,6 +355,12 @@ impl IntermediateFloat {
             self.exponent += 1;
         }
     }
+}
+
+/// Rounded division. The SpeedCo explicitly states this is needed for division,
+/// whereas native Rust integer division truncates the remainder
+fn div_round(a: u128, b: u128) -> u128 {
+    (a + b / 2) / b
 }
 
 #[expect(
@@ -197,6 +377,92 @@ mod tests {
             sign,
             magnitude,
             exponent,
+        }
+    }
+
+    // Helper to parse a decimal literal from a string so we can avoid using IEE
+    // 754 floating points here, without resorting to binary literals, which
+    // becomes tedius.
+    fn decimal(input: &str) -> SpeedCoFloat {
+        let sign = input.starts_with('-');
+        let unsigned = input.strip_prefix(['+', '-']).unwrap_or(input);
+        let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+        let whole = whole.trim_start_matches('0');
+        let digits = format!("{whole}{fraction}");
+        assert!(digits.len() <= 10);
+        let padded = format!("{digits:0<10}").parse().unwrap();
+        SpeedCoFloat::from_decimal(sign, padded, whole.len() as i16).unwrap()
+    }
+
+    #[test]
+    fn test_decimal_literals() {
+        for (input, sign, digits, exponent) in [
+            ("+0012.50", false, 1_250_000_000, 2),
+            ("-0.0075", true, 7_500_000_000, -2),
+            ("-0.0", true, 0, 0),
+        ] {
+            assert_eq!(
+                decimal(input),
+                SpeedCoFloat::from_decimal(sign, digits, exponent).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn test_decimal_one() {
+        let one = decimal("1");
+
+        // Manual page 8: "It is important to note that because of the intrinsic
+        // error involved in conversion from the decimal floating-point form to
+        // the binary floating-point form, the programmer should not expect an
+        // exact correspondence between his decimal input and the resulting
+        // binary numbers stored in the machine. For example, the
+        // floating-decimal number with fractional part +.1 and exponent part +1
+        // (which is a floating-decimal representation of the integer 1) happens
+        // to result in the stored binary number 1 + 2^-34."
+        assert_eq!(one.fraction(), 1 + (1 << 34));
+        assert_eq!(one.exponent(), 1);
+    }
+
+    #[test]
+    fn test_checked_mul() {
+        for (a, b, product) in [
+            ("0.5", "0.75", "0.375"),
+            ("0.75", "0.75", "0.5625"),
+            ("-0.75", "0.75", "-0.5625"),
+            ("-0.75", "-0.75", "0.5625"),
+            ("5", "0.5", "2.5"),
+            ("0", "-1", "-0"),
+        ] {
+            assert_eq!(
+                decimal(a).checked_mul(decimal(b)),
+                Ok(decimal(product)),
+                "{a} × {b}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_checked_div() {
+        for (a, b, quotient) in [
+            ("0.375", "0.5", "0.75"),
+            ("0.5625", "0.75", "0.75"),
+            ("0.5625", "-0.75", "-0.75"),
+            ("-0.5625", "-0.75", "0.75"),
+            ("2.5", "0.5", "5"),
+            ("0", "-0.5", "-0"),
+        ] {
+            assert_eq!(
+                decimal(a).checked_div(decimal(b)),
+                Ok(decimal(quotient)),
+                "{a} / {b}"
+            );
+        }
+        for zero in ["0", "-0"] {
+            assert_eq!(
+                decimal("0.5").checked_div(decimal(zero)),
+                Err(SpeedCoFloatError::DivisionByZero)
+            );
         }
     }
 
