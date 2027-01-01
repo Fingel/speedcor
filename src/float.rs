@@ -1,5 +1,8 @@
 use crate::mem::Word72;
-use std::ops::{Neg, Range};
+use std::{
+    fmt,
+    ops::{Neg, Range},
+};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(crate) enum SpeedCoFloatError {
@@ -323,6 +326,83 @@ impl SpeedCoFloat {
 
         Ok(value)
     }
+
+    pub(crate) fn to_decimal(self) -> Result<(bool, u64, i16), SpeedCoFloatError> {
+        const SCALE: u128 = 10_000_000_000;
+        if self.is_zero() {
+            return Ok((self.fraction_sign(), 0, 0));
+        }
+
+        let ten = Self::try_from(IntermediateFloat {
+            sign: false,
+            magnitude: 10 * Self::FRACTION_SCALE,
+            exponent: 0,
+        })?;
+        let mut value = self.abs();
+        let mut exponent = 0;
+
+        while value.exponent() > 0 {
+            value = value.checked_div(ten)?;
+            exponent += 1;
+            if exponent > 236 {
+                return Err(SpeedCoFloatError::ExponentOverflow(exponent));
+            }
+        }
+
+        let mut denominator = Self::FRACTION_SCALE << -value.exponent();
+
+        while value.fraction_magnitude() * 10 < denominator {
+            value = value.checked_mul(ten)?;
+            exponent -= 1;
+            denominator = Self::FRACTION_SCALE << -value.exponent();
+
+            if exponent < -237 {
+                return Err(SpeedCoFloatError::ExponentOverflow(exponent));
+            }
+        }
+
+        let mut digits = div_round(value.fraction_magnitude() * SCALE, denominator);
+        if digits == SCALE {
+            digits /= 10;
+            exponent += 1;
+        }
+
+        if exponent.abs() > 236 {
+            return Err(SpeedCoFloatError::ExponentOverflow(exponent));
+        }
+
+        Ok((self.fraction_sign(), digits as u64, exponent as i16))
+    }
+}
+
+impl fmt::Display for SpeedCoFloat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Ok((sign, mut digits, exponent)) = self.to_decimal() else {
+            return write!(f, "<unrepresentable float>");
+        };
+        let sign = if sign { "-" } else { "" };
+        const PRECISION: i16 = 10;
+        if digits == 0 || exponent <= -PRECISION {
+            return write!(f, "{sign}0.0");
+        }
+        if exponent >= PRECISION {
+            let zeros = (exponent - PRECISION) as usize;
+            return write!(f, "{sign}{digits}{:0<zeros$}.0", "");
+        }
+
+        if exponent < 0 {
+            digits /= 10u64.pow((-exponent) as u32);
+        }
+        let mut width = (PRECISION - exponent.max(0)) as usize;
+        while width > 1 && digits % 10 == 0 {
+            digits /= 10;
+            width -= 1;
+        }
+        let divisor = 10u64.pow(width as u32);
+        let integer = digits / divisor;
+        let fraction = digits % divisor;
+        write!(f, "{sign}{integer}.{fraction:0width$}")
+    }
 }
 
 impl Neg for SpeedCoFloat {
@@ -455,6 +535,32 @@ mod tests {
         assert!(digits.len() <= 10);
         let padded = format!("{digits:0<10}").parse().unwrap();
         SpeedCoFloat::from_decimal(sign, padded, whole.len() as i16).unwrap()
+    }
+
+    #[test]
+    fn test_to_decimal() {
+        for (sign, digits, exponent) in [
+            (false, 1_250_000_000, 2),
+            (true, 7_500_000_000, -2),
+            (true, 0, 0),
+        ] {
+            let float = SpeedCoFloat::from_decimal(sign, digits, exponent).unwrap();
+            assert_eq!(float.to_decimal().unwrap(), (sign, digits, exponent));
+        }
+    }
+
+    #[test]
+    fn test_display() {
+        for (exponent, expected) in [
+            (2, "-12.34567899"),
+            (0, "-0.1234567899"),
+            (-1, "-0.0123456789"),
+            (-9, "-0.0000000001"),
+            (-10, "-0.0"),
+        ] {
+            let value = SpeedCoFloat::from_decimal(true, 1_234_567_899, exponent).unwrap();
+            assert_eq!(value.to_string(), expected);
+        }
     }
 
     #[test]
