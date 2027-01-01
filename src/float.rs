@@ -2,6 +2,7 @@ use crate::mem::Word72;
 use std::{
     fmt,
     ops::{Neg, Range},
+    str::FromStr,
 };
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -9,6 +10,7 @@ pub(crate) enum SpeedCoFloatError {
     ExponentOverflow(i32),
     InvalidDecimalFraction(u64),
     InvalidDecimalExponent(i16),
+    InvalidDecimalFormat,
     DivisionByZero,
 }
 
@@ -443,6 +445,23 @@ impl TryFrom<IntermediateFloat> for SpeedCoFloat {
     }
 }
 
+impl FromStr for SpeedCoFloat {
+    type Err = SpeedCoFloatError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let sign = s.starts_with('-');
+        let unsigned = s.strip_prefix(['+', '-']).unwrap_or(s);
+        let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+        let whole = whole.trim_start_matches('0');
+        let digits = format!("{whole}{fraction}");
+        assert!(digits.len() <= 10);
+        let padded = format!("{digits:0<10}")
+            .parse()
+            .map_err(|_| SpeedCoFloatError::InvalidDecimalFormat)?;
+        SpeedCoFloat::from_decimal(sign, padded, whole.len() as i16)
+    }
+}
+
 /// An intermediate struct to accommodate artithmetic operations on SpeedCoFloat whose
 /// results would exceed the capacity of at Word72.
 ///
@@ -514,7 +533,6 @@ fn div_round(a: u128, b: u128) -> u128 {
 mod tests {
     use super::*;
 
-    // Helper to create an IntermediateFloat for testing
     fn ifloat(sign: bool, magnitude: u128, exponent: i32) -> IntermediateFloat {
         IntermediateFloat {
             sign,
@@ -523,18 +541,8 @@ mod tests {
         }
     }
 
-    // Helper to parse a decimal literal from a string so we can avoid using IEE
-    // 754 floating points here, without resorting to binary literals, which
-    // becomes tedius.
     fn decimal(input: &str) -> SpeedCoFloat {
-        let sign = input.starts_with('-');
-        let unsigned = input.strip_prefix(['+', '-']).unwrap_or(input);
-        let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
-        let whole = whole.trim_start_matches('0');
-        let digits = format!("{whole}{fraction}");
-        assert!(digits.len() <= 10);
-        let padded = format!("{digits:0<10}").parse().unwrap();
-        SpeedCoFloat::from_decimal(sign, padded, whole.len() as i16).unwrap()
+        SpeedCoFloat::from_str(input).unwrap()
     }
 
     #[test]
